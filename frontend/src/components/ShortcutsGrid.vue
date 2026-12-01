@@ -68,6 +68,13 @@ const groups = computed(() => {
       rows: [
         { keys: [[t('Entrée', 'Enter')]], label: t('Valider une valeur (liste de valeurs, exemple, nom)', 'Confirm a value (value list, example, name)') },
         { keys: [['⋮⋮']], label: t('Glisser pour déplacer un champ', 'Drag to move a field') },
+        {
+          keys: [['L']],
+          label: t(
+            'Sur un champ qui se réfère à une liste de valeurs (survol) : afficher la liste (son nœud dans le schéma, sinon la liste dans la bibliothèque)',
+            'On a field that refers to a value list (hover): show the list (its node in the schema, otherwise the list in the library)',
+          ),
+        },
         { keys: [['?']], label: t('Afficher ces raccourcis', 'Show these shortcuts') },
       ],
     },

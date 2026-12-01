@@ -234,7 +234,7 @@ import TransformNode from '../components/nodes/TransformNode.vue';
 import GroupNode from '../components/nodes/GroupNode.vue';
 import LibraryNode from '../components/nodes/LibraryNode.vue';
 import TypedEdge from '../components/nodes/TypedEdge.vue';
-import { DATA_FILES_KEY, EDGE_INSERT_KEY, FIELD_ORIGIN_KEY, LIBRARIES_KEY, LIST_LINK_KEY, MODEL_LINK_KEY, RESULTS_KEY, SCHEMA_LOCK_KEY } from '../components/nodes/shared';
+import { DATA_FILES_KEY, EDGE_INSERT_KEY, FIELD_ORIGIN_KEY, hoveredList, LIBRARIES_KEY, LIST_LINK_KEY, MODEL_LINK_KEY, OPEN_LIST_KEY, RESULTS_KEY, SCHEMA_LOCK_KEY } from '../components/nodes/shared';
 import { askChoice, askConfirm, askText } from '../services/dialogs';
 import { applyList, createList, libraryListNodes, listContent, listImpactOf, listOf, revertListNode, sameList } from '../services/valueLists';
 import {
@@ -1460,6 +1460,26 @@ function focusNode(id) {
   fitView({ nodes: [id], padding: 0.4, maxZoom: 1.2, duration: 300 });
 }
 
+/**
+ * Affiche la liste de valeurs `lib` d'un champ : son nœud s'il est dans le schéma ouvert, sinon la liste partagée,
+ * ouverte dans la bibliothèque.
+ */
+function showList(lib) {
+  if (!editingModelId.value && findNode(lib.id)?.type === 'library') return focusNode(lib.id);
+  const id = lib.listId ?? lib.id;
+  if (find(id)?.type === 'valuelist') return editModel(id);
+  notify(t(`La liste « ${lib.label} » n’est pas dans la bibliothèque.`, `The list “${lib.label}” is not in the library.`), 'warning');
+}
+provide(OPEN_LIST_KEY, showList);
+
+/** Touche L : affiche la liste du champ survolé, s'il se réfère à une liste de valeurs. */
+function showHoveredList(e) {
+  if (!hoveredList.current || e.ctrlKey || e.metaKey || e.altKey || e.key.toLowerCase() !== 'l' || isEditable(e.target)) return false;
+  e.preventDefault();
+  hoveredList.current();
+  return true;
+}
+
 // ── Liens ───────────────────────────────────────────────────
 
 /** Lien en cours de tirage ; lâché dans le vide, il est raccordé au nœud choisi dans le menu d'ajout. */
@@ -1651,6 +1671,8 @@ function onKeydown(e) {
       openDocument();
     } else if (e.key === '?' && !isEditable(e.target)) {
       shortcutsOpen.value = true;
+    } else {
+      showHoveredList(e);
     }
     return;
   }
@@ -1667,6 +1689,7 @@ function onKeydown(e) {
     shortcutsOpen.value = true;
     return;
   }
+  if (showHoveredList(e)) return;
   if (schemaLocked.value) {
     if (ctrl && (key === 'z' || key === 'y')) {
       e.preventDefault();

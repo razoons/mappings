@@ -10,6 +10,8 @@
     :key="f.id"
     class="row field-row tree-cols"
     :class="[{ dragging: draggedId === f.id, mirrored: isMirrored(f), 'container-row': isContainer(f) }, dropClass(f.id), levelOf(f) && `issue-${levelOf(f)}`]"
+    @mouseenter="hoverList(f)"
+    @mouseleave="unhoverList"
     @dragover="overTarget($event, f.id, dropPosition($event, f))"
     @dragleave="leave($event, f.id)"
     @drop="dropOn"
@@ -69,7 +71,7 @@
         class="value-input nodrag"
         :class="{ invalid: exampleProblem(f, chain) }"
         :value="libraryChoice(f, chain)"
-        :title="exampleProblem(f, chain) || `${t('Exemple, parmi les valeurs de', 'Example, among the values of')} « ${libraryOf(f).label} »`"
+        :title="exampleProblem(f, chain) || `${t('Exemple, parmi les valeurs de', 'Example, among the values of')} « ${libraryOf(f).label} » — ${t('L au survol pour afficher la liste', 'L on hover to show the list')}`"
         @change="setExample(chain, $event.target.value === '' ? null : libraryOf(f).values[Number($event.target.value)])"
       >
         <option value="">—</option>
@@ -133,7 +135,7 @@
 </template>
 
 <script setup>
-import { computed, inject, nextTick, ref, watch } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { Handle, Position, useVueFlow } from '@vue-flow/core';
 import { checkDocument, describeProblem } from '../../lib/conformity';
 import { count, t } from '../../lib/i18n';
@@ -143,7 +145,7 @@ import { isPlainObject } from '../../lib/lists';
 import { formatValue } from '../../lib/types';
 import FieldRules from './FieldRules.vue';
 import { mirroredIds } from '../../lib/structure';
-import { DATA_FILES_KEY, dragState, FIELD_ORIGIN_KEY, socketAttrs, useFieldEditor, useLibraries } from './shared';
+import { DATA_FILES_KEY, dragState, FIELD_ORIGIN_KEY, hoveredList, OPEN_LIST_KEY, socketAttrs, useFieldEditor, useLibraries } from './shared';
 
 const props = defineProps({
   nodeId: { type: String, required: true },
@@ -202,6 +204,25 @@ const mirrorTitle = (f) => (isMirrored(f) ? t('Repris de l’objet relié : non 
 const libraries = useLibraries();
 /** Bibliothèque d'un champ simple (pas une liste), si elle existe. */
 const libraryOf = (f) => (f.type !== 'array' && f.format?.library ? libraries.value.get(f.format.library) : undefined);
+
+// Touche L sur un champ survolé qui se réfère à une liste (champ simple ou liste de valeurs) : affiche la liste.
+const openList = inject(OPEN_LIST_KEY, null);
+let showHovered = null;
+function hoverList(f) {
+  unhoverList();
+  if (!openList || !f.format?.library) return;
+  showHovered = () => {
+    const lib = libraries.value.get(f.format.library);
+    if (lib) openList(lib);
+  };
+  hoveredList.current = showHovered;
+}
+function unhoverList() {
+  if (showHovered && hoveredList.current === showHovered) hoveredList.current = null;
+  showHovered = null;
+}
+onBeforeUnmount(unhoverList);
+
 /** Rang de l'exemple dans la bibliothèque (`''` sans exemple, `'?'` s'il n'en fait pas partie). */
 function libraryChoice(f, chain) {
   const v = exampleOf(chain);
