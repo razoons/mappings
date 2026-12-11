@@ -10,7 +10,8 @@ export const NODE_DOCS_EN = {
   current: {
     summary: 'Item (and its index, from 0) of the list being iterated.',
     details: [
-      'Plug it into a “for each item” (∀) input of a list node, or inside an iterated target array: it is then the item being processed.',
+      'Plug it into a “for each item” (∀) input of a list node, inside an iterated target array or in a repeated target (“Repeat for each”): it is then the item being processed.',
+      'In a repeated target, the index is the item’s position within its parent: the lines of each invoice are numbered from 0.',
       'Outside any iteration, the item is empty and the index is 0.',
     ],
   },
@@ -218,6 +219,7 @@ export const NODE_DOCS_EN = {
       'The Result button shows the JSON produced (with the loaded data files, otherwise the data models’ values), its conformity to the target’s model, and lets you copy or export it.',
       'Linking a list to an array of objects iterates it: its sub-fields are evaluated for each item.',
       'Without a link on the array, the first source list linked to one of its sub-fields drives the iteration.',
+      'Repeat for each (header row): linking a list to it (e.g. the invoice lines) produces one document per item, and the result becomes the list of these documents. In each one, the fields of the item and of its parents (the line’s invoice) are those of the item being processed; the index of “Current item” restarts from 0 within each parent (+ 1 for a line number).',
       'An object linked to a source object copies it; the linked sub-fields replace their values in it.',
       'Checks: ⛔ required not mapped; ⛔ incompatible types; ⛔ different date formats; ⛔ decimals not guaranteed; ⚠ type implicitly converted; ⚠ required fed by an optional source; ⚠ format not guaranteed; ⚠ type or value not guaranteed (a node that cannot guarantee anything, e.g. Read a field). Guarantees flow through every node: each node states what it guarantees (length, bounds, decimals, date format, possible values), and whatever the path does not guarantee is reported. Details in the Checks panel.',
     ],

@@ -47,6 +47,8 @@ export const FIELD_ORIGIN_KEY = Symbol('fieldOrigin');
 
 /** Verrou de tout le schéma (ref booléenne), fourni par l'éditeur. */
 export const SCHEMA_LOCK_KEY = Symbol('schemaLock');
+/** Vrai quand le schéma ouvert est celui d'un modèle composite (absent ailleurs). */
+export const COMPOSITE_KEY = Symbol('composite');
 
 /** Bouton « + » au milieu d'un lien : `(edgeId, { x, y })` ouvre le menu des nœuds à y intercaler (position écran). */
 export const EDGE_INSERT_KEY = Symbol('edgeInsert');

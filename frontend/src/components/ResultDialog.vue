@@ -39,7 +39,8 @@ const props = defineProps({
   modelValue: Boolean,
   label: { type: String, required: true },
   fields: { type: Array, required: true },
-  value: { type: Object, default: () => ({}) },
+  /** Un document, ou la liste des documents d'une cible répétée (« Répéter pour chaque »). */
+  value: { type: [Object, Array], default: () => ({}) },
   /** Données utilisées : noms des fichiers chargés sur les sources (sinon les valeurs de leurs modèles de données). */
   sources: { type: Array, default: () => [] },
 });
@@ -48,7 +49,19 @@ const emit = defineEmits(['update:modelValue']);
 const copied = ref(false);
 const text = computed(() => JSON.stringify(props.value, null, 2));
 const libraries = useLibraries();
-const problems = computed(() => (props.modelValue ? checkDocument(props.fields, props.value, libraries.value) : []));
+const problems = computed(() => {
+  if (!props.modelValue) return [];
+  if (!Array.isArray(props.value)) return checkDocument(props.fields, props.value, libraries.value);
+  // Cible répétée : chaque document est contrôlé ; un même problème n'est listé qu'une fois, avec son nombre.
+  const merged = new Map();
+  for (const p of props.value.flatMap((doc) => checkDocument(props.fields, doc, libraries.value))) {
+    const key = `${p.level}|${p.path}|${p.message}`;
+    const hit = merged.get(key);
+    if (hit) hit.count += p.count;
+    else merged.set(key, { ...p });
+  }
+  return [...merged.values()];
+});
 
 const sourcesLabel = computed(() => {
   if (!props.sources.length)

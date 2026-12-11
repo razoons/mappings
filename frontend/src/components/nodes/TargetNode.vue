@@ -16,6 +16,7 @@
       <span v-if="data.mirror" class="mirror-mark" :title="t(`Champs repris tels quels de « ${rootSource} » (en tête de liste, en lecture seule) : ils se modifient dans la source, et « Retirer des champs » sur le lien en enlève. Les champs ajoutés ensuite sont propres à la cible.`, `Fields taken as is from “${rootSource}” (first in the list, read-only): change them in the source, and “Remove fields” on the link removes some. Fields added after them belong to the target.`)">⧉</span>
       <template v-if="data.collapsed">
         <Handle :id="SOURCE_DOC" type="target" :position="Position.Left" :connectable="false" class="socket hidden-socket" />
+        <Handle v-if="canRepeat" :id="TARGET_REPEAT" type="target" :position="Position.Left" :connectable="false" class="socket hidden-socket" />
         <Handle
           v-for="f in allFields(data.fields)"
           :id="f.id"
@@ -29,6 +30,23 @@
     </div>
     <ModelLink v-if="modelLink" :node-id="id" :data="data" :read-only="readOnly" />
     <div v-if="!data.collapsed" class="node-body">
+      <!-- Répéter pour chaque : y relier une liste pour produire un document par élément. -->
+      <div
+        v-if="canRepeat"
+        class="row doc-row target repeat-row"
+        :class="{ 'issue-warning': issues.has(TARGET_REPEAT) }"
+        :title="
+          t(
+            'Répéter pour chaque : y relier une liste (ex. les lignes de facture) pour produire un document par élément. Dans chacun, les champs de cet élément et « Élément courant » (index à partir de 0 dans son parent) valent ceux de l’élément traité.',
+            'Repeat for each: link a list to it (e.g. the invoice lines) to produce one document per item. In each one, the fields of that item and “Current item” (index from 0 within its parent) are those of the item being processed.',
+          )
+        "
+      >
+        <Handle :id="TARGET_REPEAT" type="target" :position="Position.Left" v-bind="socketAttrs('any[]')" />
+        <span class="mdi mdi-repeat" />
+        <span>{{ t('Répéter pour chaque', 'Repeat for each') }}</span>
+        <span v-if="repeatSource" class="doc-row-source">← {{ repeatSource }} ({{ repeatCount }})</span>
+      </div>
       <!-- Toute la cible : y relier une source entière pour en reprendre tous les champs. -->
       <div class="row doc-row target" :title="t('Toute la cible : y relier une source entière (ligne « Toute la source ») pour en reprendre tous les champs, en lecture seule', 'The whole target: link a whole source to it (“Whole source” row) to take all its fields, read-only')">
         <Handle :id="SOURCE_DOC" type="target" :position="Position.Left" v-bind="socketAttrs('object')" />
@@ -73,12 +91,13 @@ import LockButton from './LockButton.vue';
 import HideUnusedButton from './HideUnusedButton.vue';
 import FieldTree from './FieldTree.vue';
 import ModelLink from './ModelLink.vue';
-import { allFields } from '../../lib/fields';
-import { SOURCE_DOC } from '../../lib/structure';
+import { allFields, findChain, pathLabel } from '../../lib/fields';
+import { SOURCE_DOC, TARGET_REPEAT } from '../../lib/structure';
 import { t } from '../../lib/i18n';
 import { countIssues } from '../../lib/rules';
+import { TRANSFORMS } from '../../lib/transforms';
 import { HEADER_COLORS } from '../../lib/types';
-import { DATA_FILES_KEY, MODEL_LINK_KEY, socketAttrs, useFieldEditor, useModelEditor, useReadOnly, useResults, widthStyle } from './shared';
+import { COMPOSITE_KEY, DATA_FILES_KEY, MODEL_LINK_KEY, socketAttrs, useFieldEditor, useModelEditor, useReadOnly, useResults, widthStyle } from './shared';
 import WidthHandle from './WidthHandle.vue';
 
 defineOptions({ inheritAttrs: false });
@@ -124,6 +143,23 @@ const rootSource = computed(() => {
     e = edges.value.find((x) => x.target === n.id && x.targetHandle === 'obj');
   }
   return '';
+});
+
+/** Le modèle composite produit un seul document : pas de répétition dans son schéma. */
+const composite = inject(COMPOSITE_KEY, null);
+const canRepeat = computed(() => !composite?.value);
+
+/** Ce qui est relié à « Répéter pour chaque » : champ source (« Factures.lignes[] ») ou nœud, et nombre de documents. */
+const repeatSource = computed(() => {
+  const e = edges.value.find((x) => x.target === props.id && x.targetHandle === TARGET_REPEAT);
+  const n = e && nodes.value.find((x) => x.id === e.source);
+  if (!n) return '';
+  const chain = n.type === 'source' && findChain(n.data.fields, e.sourceHandle);
+  return chain ? `${n.data.label}.${pathLabel(chain)}` : n.data.label || TRANSFORMS[n.data.kind]?.label || '';
+});
+const repeatCount = computed(() => {
+  const v = resultOf(props.id);
+  return Array.isArray(v) ? v.length : 1;
 });
 
 const connected = computed(() => new Set(edges.value.filter((e) => e.target === props.id).map((e) => e.targetHandle)));

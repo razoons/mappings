@@ -5,7 +5,7 @@ import { getSocket, outputType } from './graph';
 import { isSet } from './formats';
 import { t } from './i18n';
 import { LIBRARY_OUTPUT, LIBRARY_TABLE, librariesOf, missingFrom } from './libraries';
-import { isRootCopy, SOURCE_DOC } from './structure';
+import { isRootCopy, SOURCE_DOC, TARGET_REPEAT } from './structure';
 import { inputsOf, inputSocket, TRANSFORMS } from './transforms';
 import { baseOf, isList, socketTitle, typeMismatch } from './types';
 
@@ -258,6 +258,13 @@ export function validateTargets(nodes, edges, sharedLists = []) {
     };
     const linkOf = (f) => incoming.get(`${node.id}:${f.id}`);
     const isMapped = (f) => !!linkOf(f) || (f.children ?? []).some(isMapped);
+    // Cible répétée pour chaque élément d'une liste : ses champs reçoivent la valeur de l'élément en cours.
+    const repeatLink = incoming.get(`${node.id}:${TARGET_REPEAT}`);
+    if (repeatLink && infoOf(repeatLink.source, repeatLink.sourceHandle ?? '')?.array === false) {
+      const message = t('Répéter pour chaque : ce qui est relié n’est pas une liste (un seul document produit)', 'Repeat for each: what is linked is not a list (a single document produced)');
+      issues.set(TARGET_REPEAT, [{ level: 'warning', message }]);
+      list.push({ nodeId: node.id, fieldId: TARGET_REPEAT, path: `${node.data.label} › ${t('Répéter pour chaque', 'Repeat for each')}`, level: 'warning', message });
+    }
 
     const walk = (fields, parents) => {
       for (const f of fields) {
@@ -267,8 +274,8 @@ export function validateTargets(nodes, edges, sharedLists = []) {
         const mismatch = e && linkMismatch(byId, e, incoming);
         if (mismatch) add(f, chain, mismatch.level, mismatch.message);
         const raw = e && (infoOf(e.source, e.sourceHandle ?? '') ?? { ...unknownInfo(), label: byId.get(e.source)?.data?.label ?? '?' });
-        // Sous-champ d'une liste d'objets : la valeur est celle de chaque élément.
-        const info = raw?.array && f.type !== 'array' && parents.some((p) => p.type === 'array') ? { ...elementOf(raw), label: raw.label, optionalFrom: raw.optionalFrom } : raw;
+        // Sous-champ d'une liste d'objets, ou d'une cible répétée : la valeur est celle de chaque élément.
+        const info = raw?.array && f.type !== 'array' && (repeatLink || parents.some((p) => p.type === 'array')) ? { ...elementOf(raw), label: raw.label, optionalFrom: raw.optionalFrom } : raw;
         if (info) {
           if (f.required && info.required === undefined) {
             add(f, chain, 'warning', t(`Obligatoire, mais ${info.label} ne garantit pas de valeur`, `Required, but ${info.label} does not guarantee a value`));

@@ -234,7 +234,7 @@ import TransformNode from '../components/nodes/TransformNode.vue';
 import GroupNode from '../components/nodes/GroupNode.vue';
 import LibraryNode from '../components/nodes/LibraryNode.vue';
 import TypedEdge from '../components/nodes/TypedEdge.vue';
-import { DATA_FILES_KEY, EDGE_INSERT_KEY, FIELD_ORIGIN_KEY, hoveredList, LIBRARIES_KEY, LIST_LINK_KEY, MODEL_LINK_KEY, OPEN_LIST_KEY, RESULTS_KEY, SCHEMA_LOCK_KEY } from '../components/nodes/shared';
+import { DATA_FILES_KEY, EDGE_INSERT_KEY, FIELD_ORIGIN_KEY, hoveredList, LIBRARIES_KEY, LIST_LINK_KEY, MODEL_LINK_KEY, OPEN_LIST_KEY, RESULTS_KEY, SCHEMA_LOCK_KEY, COMPOSITE_KEY } from '../components/nodes/shared';
 import { askChoice, askConfirm, askText } from '../services/dialogs';
 import { applyList, createList, libraryListNodes, listContent, listImpactOf, listOf, revertListNode, sameList } from '../services/valueLists';
 import {
@@ -267,7 +267,7 @@ import { fitGroup, groupAround, groupAt, groupsFirst, isGroup, newGroup, removeK
 import { createsCycle, evaluateGraph, getSocket, originsOf } from '../lib/graph';
 import { librariesOf, LIBRARY_OUTPUT, LIBRARY_TABLE } from '../lib/libraries';
 import { validateTargets } from '../lib/rules';
-import { isRootCopy, SOURCE_DOC, syncMirrors } from '../lib/structure';
+import { isRootCopy, SOURCE_DOC, syncMirrors, TARGET_REPEAT } from '../lib/structure';
 import { initialParams, inputsOf, migrateGraphs, TRANSFORMS } from '../lib/transforms';
 import { canConnect, isList, typeMismatch, uid } from '../lib/types';
 import { download, exportFile, openFile } from '../services/files';
@@ -666,6 +666,7 @@ watchEffect(() => {
 
 /** Le schéma affiché est celui d'un modèle composite de la bibliothèque. */
 const compositeOpen = computed(() => isComposite(activeMapping()));
+provide(COMPOSITE_KEY, compositeOpen);
 
 /**
  * Élément affiché, pour la barre d'outils : mapping, modèle composite, ou modèle / liste ouvert dans l'éditeur de
@@ -1442,7 +1443,7 @@ watch(
   mirrorChanges,
   (changes) => {
     for (const [id, change] of changes) {
-      const kept = new Set([SOURCE_DOC, ...allFields(change.fields).map((f) => f.id)]);
+      const kept = new Set([SOURCE_DOC, TARGET_REPEAT, ...allFields(change.fields).map((f) => f.id)]);
       const gone = edges.value.filter((e) => e.target === id && !kept.has(e.targetHandle));
       if (gone.length) removeEdges(gone);
       updateNodeData(id, { fields: change.fields, mirror: change.mirror || undefined });

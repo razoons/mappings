@@ -12,6 +12,12 @@ import { TRANSFORMS } from './transforms';
 /** Id du socket « Document » d'une source, et du socket d'en-tête d'une cible (jamais celui d'un champ). */
 export const SOURCE_DOC = '__doc';
 
+/**
+ * Socket « Répéter pour chaque » de l'en-tête d'une cible (jamais celui d'un champ) : relié à une liste, la cible
+ * produit un document par élément (une liste de documents), chacun évalué avec cet élément comme élément courant.
+ */
+export const TARGET_REPEAT = '__repeat';
+
 /** Séparateur des ids des sous-champs repris : `<champ cible>><champ source>`. */
 const SEP = '>';
 

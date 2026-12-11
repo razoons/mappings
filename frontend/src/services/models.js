@@ -2,7 +2,7 @@ import { allFields, findChain, pathLabel, reshapeSample, typeKey, TYPE_OPTIONS }
 import { evaluateGraph } from '../lib/graph';
 import { t } from '../lib/i18n';
 import { isPlainObject } from '../lib/lists';
-import { SOURCE_DOC, syncMirrors, unmirror, withMirror } from '../lib/structure';
+import { SOURCE_DOC, syncMirrors, TARGET_REPEAT, unmirror, withMirror } from '../lib/structure';
 import { uid } from '../lib/types';
 import { addToLibrary, allMappings, ensureActive, find, isComposite, locate, remove, rename, workspace } from './collections';
 
@@ -67,7 +67,9 @@ export function createComposite(name, graph = null, folderId = null) {
 export function compositeContent(graph) {
   const nodes = withMirrors(graph);
   const out = compositeOutput({ nodes });
-  const value = out ? (evaluateGraph(nodes, graph.edges).targets.get(out.id)?.value ?? {}) : {};
+  // Un modèle composite produit un seul document : « Répéter pour chaque » n'y a pas cours.
+  const edges = graph.edges.filter((e) => e.targetHandle !== TARGET_REPEAT);
+  const value = out ? (evaluateGraph(nodes, edges).targets.get(out.id)?.value ?? {}) : {};
   return { fields: unmirror(stripFields(out?.data.fields ?? [])), sample: JSON.stringify(value, null, 2) };
 }
 
@@ -233,8 +235,8 @@ function syncNode(graph, node, fields) {
     }
     node.data.sample = JSON.stringify(reshapeSample(node.data.fields, isPlainObject(doc) ? doc : {}, next), null, 2);
   }
-  // Le socket « toute la source / toute la cible » n'est pas un champ : ses liens restent.
-  const kept = new Set([SOURCE_DOC, ...allFields(next).map((f) => f.id)]);
+  // Les sockets « toute la source / toute la cible » et « Répéter pour chaque » ne sont pas des champs : leurs liens restent.
+  const kept = new Set([SOURCE_DOC, TARGET_REPEAT, ...allFields(next).map((f) => f.id)]);
   graph.edges = graph.edges.filter((e) => !((e.source === node.id && !kept.has(e.sourceHandle)) || (e.target === node.id && !kept.has(e.targetHandle))));
   node.data.fields = next;
 }

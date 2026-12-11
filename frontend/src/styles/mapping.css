@@ -920,7 +920,8 @@ kbd {
   box-shadow: inset 3px 0 0 var(--danger);
 }
 .field-row.issue-warning,
-.in-row.issue-warning {
+.in-row.issue-warning,
+.doc-row.issue-warning {
   background: color-mix(in srgb, var(--warning) var(--issue-mix), transparent);
   box-shadow: inset 3px 0 0 var(--warning);
 }

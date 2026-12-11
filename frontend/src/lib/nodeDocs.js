@@ -24,7 +24,8 @@ export const NODE_DOCS = {
   current: {
     summary: 'Élément (et son index, à partir de 0) de la liste en cours de parcours.',
     details: [
-      'À brancher sur une entrée « pour chaque élément » (∀) d’un nœud de liste, ou dans un tableau cible itéré : il vaut alors l’élément traité.',
+      'À brancher sur une entrée « pour chaque élément » (∀) d’un nœud de liste, dans un tableau cible itéré ou dans une cible répétée (« Répéter pour chaque ») : il vaut alors l’élément traité.',
+      'Dans une cible répétée, l’index est celui de l’élément dans son parent : les lignes de chaque facture sont numérotées à partir de 0.',
       'Hors de toute itération, l’élément est vide et l’index vaut 0.',
     ],
   },
@@ -261,6 +262,7 @@ export const BASE_NODES = [
       'Le bouton Résultat montre le JSON produit (avec les fichiers de données chargés, sinon les valeurs des modèles de données), sa conformité au modèle de la cible, et permet de le copier ou de l’exporter.',
       'Relier une liste à un tableau d’objets le parcourt : ses sous-champs sont évalués pour chaque élément.',
       'Sans lien sur le tableau, la première liste source reliée à un de ses sous-champs dicte le parcours.',
+      'Répéter pour chaque (ligne d’en-tête) : y relier une liste (ex. les lignes de facture) produit un document par élément, et le résultat devient la liste de ces documents. Dans chacun, les champs de l’élément et ceux de ses parents (la facture de la ligne) valent ceux de l’élément traité ; l’index d’« Élément courant » repart de 0 dans chaque parent (+ 1 pour un numéro de ligne).',
       'Un objet relié à un objet source le recopie ; les sous-champs reliés y remplacent leurs valeurs.',
       'Contrôles : ⛔ obligatoire non mappé ; ⛔ types incompatibles ; ⛔ formats de date différents ; ⛔ décimales non garanties ; ⚠ type converti implicitement ; ⚠ obligatoire alimenté par une source optionnelle ; ⚠ format non garanti ; ⚠ type ou valeur non garantis (nœud qui ne peut rien garantir, ex. Lire un champ). Les garanties traversent tous les nœuds : chaque nœud dit ce qu’il garantit (longueur, bornes, décimales, format de date, valeurs possibles), et ce que le chemin ne garantit pas est signalé. Détail dans le panneau Contrôles.',
     ],

@@ -3,7 +3,7 @@ import { allFields, findChain, sourceSocketType, targetSocketType } from './fiel
 import { t } from './i18n';
 import { LIBRARY_OUTPUT, LIBRARY_TABLE, tableOf } from './libraries';
 import { bindsOf, isPlainObject, tagList } from './lists';
-import { isRootCopy, SOURCE_DOC } from './structure';
+import { isRootCopy, SOURCE_DOC, TARGET_REPEAT } from './structure';
 import { inputsOf, inputSocket, paramsWithDefaults, TRANSFORMS, variadicId } from './transforms';
 import { baseOf, coerce, isList, isNumeric, listOf } from './types';
 
@@ -14,6 +14,7 @@ export function getSocket(node, handleId, side) {
     if ((node.type === 'source') !== (side === 'source')) return undefined;
     // Le document entier d'une source, ou la cible entière (sockets de leur en-tête).
     if (handleId === SOURCE_DOC) return { name: node.data.label || t('Document', 'Document'), type: 'object' };
+    if (handleId === TARGET_REPEAT) return node.type === 'target' ? { name: t('Répéter pour chaque', 'Repeat for each'), type: 'any[]' } : undefined;
     const chain = findChain(node.data.fields, handleId);
     if (!chain) return undefined;
     const field = chain.at(-1);
@@ -346,17 +347,43 @@ export function evaluateGraph(nodes, edges, dataFiles = new Map()) {
       });
     else if (n.type === 'target') {
       const preview = {};
-      const root = n.data.mirror && upstream(n.id, SOURCE_DOC, ROOT_SCOPE);
-      if (root?.connected) {
+      const build = (scope) => {
+        const root = n.data.mirror && upstream(n.id, SOURCE_DOC, scope);
+        if (!root?.connected) return buildObject(n.id, n.data.fields, scope, preview);
         // Cible entière reprise d'une source : le document tel quel, plus les champs propres à la cible.
         const doc = isPlainObject(root.value) ? root.value : {};
         previewMirror(n.data.fields.filter(isRootCopy), doc, preview);
-        const own = buildObject(n.id, n.data.fields.filter((f) => !isRootCopy(f)), ROOT_SCOPE, preview);
-        targets.set(n.id, { value: { ...doc, ...own }, preview });
-      } else targets.set(n.id, { value: buildObject(n.id, n.data.fields, ROOT_SCOPE, preview), preview });
+        return { ...doc, ...buildObject(n.id, n.data.fields.filter((f) => !isRootCopy(f)), scope, preview) };
+      };
+      const repeat = upstream(n.id, TARGET_REPEAT, ROOT_SCOPE);
+      if (repeat.connected) {
+        // Un document par élément ; l'élément courant est celui-ci, son index celui qu'il a parmi ses frères.
+        const list = coerce(repeat.value, 'any[]');
+        const binds = bindsOf(list);
+        const index = siblingIndexes(binds, list.length);
+        targets.set(n.id, { value: list.map((item, i) => build(extend(ROOT_SCOPE, binds?.[i], item, index[i]))), preview, repeated: true });
+      } else targets.set(n.id, { value: build(ROOT_SCOPE), preview });
     }
   }
   return { outputs, targets };
+}
+
+/**
+ * Index de chaque élément d'une liste parmi ceux qui ont les mêmes éléments parents : les lignes de toutes les
+ * factures (`factures[].lignes[]`) sont numérotées 0, 1, 2… dans chaque facture. `binds` (voir lib/lists.js) :
+ * pour chaque élément, les éléments source dont il vient, du plus extérieur au sien ; sans eux, l'index est la position.
+ */
+function siblingIndexes(binds, length) {
+  const ids = new WeakMap();
+  let seq = 0;
+  const idOf = (o) => (typeof o === 'object' && o !== null ? (ids.get(o) ?? (ids.set(o, ++seq), seq)) : JSON.stringify(o));
+  const counts = new Map();
+  return Array.from({ length }, (_, i) => {
+    const parents = Object.values(binds?.[i] ?? {}).slice(0, -1).map(idOf).join('|');
+    const k = counts.get(parents) ?? 0;
+    counts.set(parents, k + 1);
+    return k;
+  });
 }
 
 /**
