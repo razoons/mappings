@@ -108,6 +108,11 @@ const path = computed(() => {
   });
 });
 
+/** Le lien part d'un bloc sélectionné ou y aboutit (ou du groupe replié qui le cache). */
+const touchesSelection = computed(() =>
+  [props.sourceNode, props.targetNode].some((n) => n.selected || foldedGroupOf(n)?.selected),
+);
+
 /** Résultat de l'évaluation (contrôles), absent hors de l'éditeur de flux. */
 const results = inject(RESULTS_KEY, null);
 
@@ -117,8 +122,9 @@ const style = computed(() => {
   const incoming = (nodeId, handle) => edges.value.find((e) => e.target === nodeId && e.targetHandle === handle);
   const type = outputType(findNode, incoming, props.sourceNode.id, props.sourceHandleId) ?? 'any';
   const into = getSocket(props.targetNode, props.targetHandleId, 'target')?.type;
-  // Survol du bouton « + » : le lien reste en évidence comme sous le pointeur.
-  const highlight = over.value ? { stroke: 'var(--edge-highlight)' } : {};
+  // Survol du bouton « + » : le lien reste en évidence comme sous le pointeur ;
+  // de même quand un bloc qu'il relie est sélectionné (ou le groupe replié où il se cache).
+  const highlight = over.value || touchesSelection.value ? { stroke: 'var(--edge-highlight)' } : {};
   // Formats de date différents : signalé comme des types incompatibles.
   const dateGap = results?.value.issues.byNode.get(props.targetNode.id)?.get(props.targetHandleId)?.some((i) => i.kind === 'date-format');
   if ((into && typeMismatch(type, into) === 'incompatible') || dateGap) return { stroke: 'var(--danger)', strokeWidth: 2, strokeDasharray: '2 4', ...highlight };

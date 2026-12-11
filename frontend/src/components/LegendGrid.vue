@@ -133,7 +133,7 @@ const LINK_DOCS = [
     dash: '2 4',
     text: ['Types incompatibles : erreur dans les contrôles.', 'Incompatible types: error in the checks.'],
   },
-  { name: ['Blanc', 'White'], color: 'var(--edge-highlight)', text: ['Lien survolé ou sélectionné (Suppr le supprime).', 'Hovered or selected link (Del deletes it).'] },
+  { name: ['Blanc', 'White'], color: 'var(--edge-highlight)', text: ['Lien survolé ou sélectionné (Suppr le supprime), ou lien d’un bloc sélectionné.', 'Hovered or selected link (Del deletes it), or link of a selected node.'] },
   {
     name: ['Bouton +', '+ button'],
     color: 'var(--edge-highlight)',
