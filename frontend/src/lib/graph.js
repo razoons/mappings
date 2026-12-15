@@ -1,3 +1,5 @@
+import { isAlias, parseAliasHandle } from './aliases';
+import { feederHandle, groupPort, portSide, resolveRelays } from './groupPorts';
 import { readDateValue, writeDateValue } from './dateFormats';
 import { allFields, findChain, sourceSocketType, targetSocketType } from './fields';
 import { t } from './i18n';
@@ -10,6 +12,13 @@ import { baseOf, coerce, isList, isNumeric, listOf } from './types';
 /** Décrit le socket `handleId` d'un nœud (`{ name, type }`), côté sortie (`source`) ou entrée (`target`). */
 export function getSocket(node, handleId, side) {
   if (!node || !handleId) return undefined;
+  // Renvoi : ses sorties reprennent celles de l'original (type réel : voir outputType).
+  if (isAlias(node)) return side === 'source' && parseAliasHandle(handleId) ? { name: parseAliasHandle(handleId).handle, type: 'any' } : undefined;
+  // Entrée ou sortie de groupe : un relais, qui prend le type de ce qui y passe (voir outputType).
+  if (node.type === 'group') {
+    const p = groupPort(node, handleId);
+    return p && portSide(p) === side ? { name: p.port.label, type: 'any' } : undefined;
+  }
   if (node.type === 'source' || node.type === 'target') {
     if ((node.type === 'source') !== (side === 'source')) return undefined;
     // Le document entier d'une source, ou la cible entière (sockets de leur en-tête).
@@ -38,6 +47,17 @@ export function getSocket(node, handleId, side) {
  */
 export function outputType(getNode, incomingOf, nodeId, handle, depth = 0) {
   const node = getNode(nodeId);
+  // Renvoi : le type de la sortie d'origine.
+  if (isAlias(node)) {
+    const from = parseAliasHandle(handle);
+    return from && depth <= 50 ? outputType(getNode, incomingOf, from.nodeId, from.handle, depth + 1) : 'any';
+  }
+  // Relais de groupe : le type de la valeur qui y entre.
+  const port = groupPort(node, handle);
+  if (port) {
+    const e = portSide(port) === 'source' && depth <= 50 && incomingOf(nodeId, feederHandle(port));
+    return e ? outputType(getNode, incomingOf, e.source, e.sourceHandle, depth + 1) : 'any';
+  }
   const declared = getSocket(node, handle, 'source')?.type;
   const def = node?.type === 'transform' ? TRANSFORMS[node.data.kind] : null;
   // Transcoder : la sortie a le type de la colonne Correspondance de la table reliée.
@@ -106,7 +126,9 @@ const ROOT_SCOPE = { id: 0, binds: new Map() };
  * - `targets` : pour chaque cible, le document produit (`value`) et la 1re valeur de chaque champ (`preview`).
  * `dataFiles` (nœud source → document) : données qui remplacent les valeurs du modèle de données d'une source.
  */
-export function evaluateGraph(nodes, edges, dataFiles = new Map()) {
+export function evaluateGraph(allNodes, allEdges, dataFiles = new Map()) {
+  // Les renvois ne calculent rien : leurs liens partent de l'original.
+  const { nodes, edges } = resolveRelays(allNodes, allEdges);
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const incoming = new Map(edges.map((e) => [inKey(e.target, e.targetHandle), e]));
   const samples = new Map();
@@ -391,7 +413,8 @@ function siblingIndexes(binds, length) {
  * remontant les liens. Un nœud qui transmet certaines entrées à sa sortie (`passes`, ex. « Valeurs » de Rechercher
  * par clé) n'est remonté que par elles ; les autres, par toutes leurs entrées reliées.
  */
-export function originsOf(nodes, edges, targetId, fieldId) {
+export function originsOf(allNodes, allEdges, targetId, fieldId) {
+  const { nodes, edges } = resolveRelays(allNodes, allEdges);
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const found = new Set();
   const seen = new Set();
@@ -409,6 +432,14 @@ export function originsOf(nodes, edges, targetId, fieldId) {
   };
   for (const e of edges) if (e.target === targetId && e.targetHandle === fieldId) walk(e.source, e.sourceHandle);
   return [...found];
+}
+
+/** Ids des sorties d'un nœud (source : ses champs et le document entier ; bloc ; liste de valeurs). */
+export function outputIds(node) {
+  if (node?.type === 'source') return [SOURCE_DOC, ...allFields(node.data.fields).map((f) => f.id)];
+  if (node?.type === 'library') return [LIBRARY_OUTPUT, ...(node.data.mapped ? [LIBRARY_TABLE] : [])];
+  if (node?.type === 'transform') return TRANSFORMS[node.data.kind]?.outputs.map((o) => o.id) ?? [];
+  return [];
 }
 
 /** Refuse les cycles : la source ne doit pas être atteignable depuis la cible (`ignoredEdgeId` : lien en cours de déplacement). */

@@ -676,22 +676,89 @@ kbd {
 .vue-flow__node-group {
   border-radius: 8px;
 }
-/* Le cadre d'un groupe est posé au-dessus des liens : seul son en-tête capte la souris, pour qu'on puisse
-   saisir les liens et leurs extrémités (changer le point d'accroche) à l'intérieur du groupe. */
+/* Un groupe est opaque et posé au-dessus des nœuds qui n'en font pas partie (il les masque) ; ses nœuds et les
+   liens qui les touchent passent au-dessus de lui (voir MappingEditor : niveaux des groupes et des liens). Seuls
+   son en-tête et son fond captent la souris : un nœud masqué dessous ne se saisit pas à travers. */
 .vue-flow__node.vue-flow__node-group {
   pointer-events: none !important;
 }
-.vue-flow__node-group .group-header {
+.vue-flow__node-group .group-header,
+.vue-flow__node-group .group-body {
   pointer-events: all;
 }
+/* Lien en cours de tracé : au-dessus de tout, même d'un groupe sélectionné (niveau 1000 + 1) et de ses nœuds. */
+.vue-flow__connectionline {
+  z-index: 100000 !important;
+}
+.group-body {
+  flex: 1;
+  display: flex;
+  cursor: default;
+}
+/* Entrées (bord gauche) et sorties (bord droit) d'un groupe : un rond posé sur le cadre, fait de deux moitiés —
+   celle de gauche reçoit un lien, celle de droite en fait partir un (vers l'intérieur pour une entrée, vers
+   l'extérieur pour une sortie). Le nom et le type s'affichent au survol. */
+.group-port {
+  position: absolute;
+  z-index: 1;
+  width: 13px;
+  height: 13px;
+  transform: translate(-50%, -50%);
+  pointer-events: all;
+}
+.group-port.in {
+  left: 0;
+}
+.group-port.out {
+  left: 100%;
+}
+.group-port .vue-flow__handle.port-half {
+  position: absolute;
+  top: 0;
+  width: 50%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  transform: none;
+  background: var(--port-color);
+  border: 1.5px solid var(--socket-border);
+}
+.group-port .vue-flow__handle-left.port-half {
+  left: 0;
+  border-right: none;
+  border-radius: 7px 0 0 7px;
+}
+.group-port .vue-flow__handle-right.port-half {
+  left: 50%;
+  right: auto;
+  border-left: none;
+  border-radius: 0 7px 7px 0;
+}
+.group-port:hover {
+  transform: translate(-50%, -50%) scale(1.25);
+}
+.vue-flow__node-group .vue-flow__handle {
+  pointer-events: all;
+}
+.vue-flow__node-group .vue-flow__handle.hidden-socket {
+  pointer-events: none;
+}
+/* Bord d'un groupe sous un lien lâché : une entrée (gauche) ou une sortie (droite) y sera créée. */
+.vue-flow__node-group.port-drop-in .group-node {
+  border-left: 3px solid var(--primary);
+}
+.vue-flow__node-group.port-drop-out .group-node {
+  border-right: 3px solid var(--primary);
+}
 .group-node {
+  position: relative;
   width: 100%;
   height: 100%;
   display: flex;
   flex-direction: column;
   border: 1.5px dashed color-mix(in srgb, var(--text) 28%, transparent);
   border-radius: 8px;
-  background: color-mix(in srgb, var(--text) 4%, transparent);
+  background: color-mix(in srgb, var(--text) 4%, var(--bg));
   font-size: 12px;
   color: var(--text);
   transition: background 0.12s, border-color 0.12s;
@@ -703,12 +770,19 @@ kbd {
 .vue-flow__node-group.drop-target .group-node {
   border-style: solid;
   border-color: var(--primary);
-  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  background: color-mix(in srgb, var(--primary) 14%, var(--bg));
 }
 /* Replié : réduit à l'en-tête (la taille dépliée reste dans le style du nœud). */
 .vue-flow__node-group.folded {
   height: 34px !important;
-  max-width: 260px;
+  /* Replié : aussi large que son en-tête, pour que le titre se lise en entier. */
+  width: max-content !important;
+}
+/* Titre d'un groupe replié : sa largeur suit le texte (à défaut, l'attribut size du champ en donne une approchée). */
+.group-node.collapsed .group-header input.node-title {
+  field-sizing: content;
+  min-width: 4ch;
+  max-width: 600px;
 }
 .group-node.collapsed {
   border-style: solid;
@@ -728,7 +802,7 @@ kbd {
 /* Groupe coloré : cadre et fond teintés de sa couleur. */
 .group-node.colored {
   border-color: color-mix(in srgb, var(--group-color) 70%, transparent);
-  background: color-mix(in srgb, var(--group-color) 10%, transparent);
+  background: color-mix(in srgb, var(--group-color) 10%, var(--bg));
 }
 /* La sélection et la cible d'un dépôt restent visibles sur un groupe coloré. */
 .group-node.colored.selected {
@@ -1340,4 +1414,31 @@ button.doc-name:hover {
 .keep-row .removed {
   text-decoration: line-through;
   color: var(--muted);
+}
+
+/* ── Renvois ─────────────────────────────────────────────── */
+/* Les sorties d'un bloc ou d'un groupe montrées ailleurs : cadre en pointillés, pour ne pas les prendre pour l'original. */
+.node-alias {
+  width: 240px;
+  border-style: dashed;
+  border-width: 1.5px;
+}
+.node-alias .alias-mark {
+  flex: none;
+  font-size: 15px;
+  opacity: 0.85;
+}
+.alias-output {
+  max-width: 70%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.alias-missing {
+  padding: 6px 12px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.node-alias.missing {
+  border-color: var(--danger);
 }

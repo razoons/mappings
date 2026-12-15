@@ -1,3 +1,4 @@
+import { resolveRelays } from './groupPorts';
 import { displayDateFormat, effectiveDateFormat, isDateType } from './dateFormats';
 import { elementOf, MIXED_DATE_FORMAT, normalize, unknownInfo } from './guarantees';
 import { findChain, isContainer, optionalParent, pathLabel } from './fields';
@@ -238,9 +239,31 @@ export function linkMismatch(byId, e, incoming) {
  * Les garanties traversent les transformations (lib/transformGuarantees.js, ex. « Extraire » borne la longueur) ;
  * ce qu'une transformation ne garantit pas est signalé : le chemin entier doit garantir le format attendu.
  */
-export function validateTargets(nodes, edges, sharedLists = []) {
+export function validateTargets(allNodes, allEdges, sharedLists = []) {
+  // Un lien qui part d'un renvoi est contrôlé comme s'il partait de l'original.
+  const { nodes, edges, broken } = resolveRelays(allNodes, allEdges);
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const incoming = new Map(edges.map((e) => [`${e.target}:${e.targetHandle}`, e]));
+  // Entrées de groupe non alimentées (voir lib/groupPorts.js) : ce qu'elles alimentent, même de loin, est en erreur.
+  const brokenAt = new Map(broken.map((b) => [`${b.target}:${b.targetHandle}`, b]));
+  const unfedMessage = (b) => {
+    const group = byId.get(b.groupId)?.data?.label || t('Groupe', 'Group');
+    return b.dir === 'out'
+      ? t(`Sortie « ${b.label} » du groupe « ${group} » non alimentée`, `Output “${b.label}” of the group “${group}” not fed`)
+      : t(`Entrée « ${b.label} » du groupe « ${group} » non alimentée`, `Input “${b.label}” of the group “${group}” not fed`);
+  };
+  /** Relais non alimenté en amont d'un nœud (en remontant toutes ses entrées), ou `null`. */
+  const unfedUpstream = (nodeId, seen = new Set()) => {
+    if (!broken.length || seen.has(nodeId)) return null;
+    seen.add(nodeId);
+    const here = broken.find((b) => b.target === nodeId);
+    if (here) return here;
+    for (const e of edges) {
+      const found = e.target === nodeId && unfedUpstream(e.source, seen);
+      if (found) return found;
+    }
+    return null;
+  };
   const libraries = librariesOf([...nodes, ...sharedLists]);
   const infoOf = makeSocketInfo(byId, incoming, libraries);
   const linkedInputs = (nodeId) => linkedInputsOf(incoming, nodeId);
@@ -270,7 +293,10 @@ export function validateTargets(nodes, edges, sharedLists = []) {
       for (const f of fields) {
         const chain = [...parents, f];
         const e = linkOf(f);
-        if (f.required && !f.generated && !isMapped(f)) add(f, chain, 'error', t('Obligatoire mais non mappé', 'Required but not mapped'));
+        // Relié à travers un groupe dont une entrée (ou une sortie) n'est alimentée par rien.
+        const unfed = brokenAt.get(`${node.id}:${f.id}`) ?? (e && unfedUpstream(e.source));
+        if (unfed) add(f, chain, 'error', unfedMessage(unfed));
+        else if (f.required && !f.generated && !isMapped(f)) add(f, chain, 'error', t('Obligatoire mais non mappé', 'Required but not mapped'));
         const mismatch = e && linkMismatch(byId, e, incoming);
         if (mismatch) add(f, chain, mismatch.level, mismatch.message);
         const raw = e && (infoOf(e.source, e.sourceHandle ?? '') ?? { ...unknownInfo(), label: byId.get(e.source)?.data?.label ?? '?' });
@@ -318,7 +344,8 @@ export function validateTargets(nodes, edges, sharedLists = []) {
     const issues = new Map();
     for (const inp of inputsOf(def, node, linkedInputs(node.id))) {
       const e = incoming.get(`${node.id}:${inp.id}`);
-      const mismatch = e && linkMismatch(byId, e, incoming);
+      const unfed = brokenAt.get(`${node.id}:${inp.id}`);
+      const mismatch = unfed ? { level: 'error', message: unfedMessage(unfed) } : e && linkMismatch(byId, e, incoming);
       if (!mismatch) continue;
       issues.set(inp.id, [mismatch]);
       list.push({ nodeId: node.id, fieldId: inp.id, path: `${def.label} › ${inp.label}`, ...mismatch });

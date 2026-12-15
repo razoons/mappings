@@ -10,6 +10,9 @@ import { uid } from './types';
 /** Hauteur d'un groupe replié (son en-tête seul). */
 export const GROUP_HEADER = 34;
 const PADDING = 30;
+/** Entrées et sorties d'un groupe (voir groupPorts) : ronds le long de ses bords gauche et droit. */
+export const PORT_TOP = GROUP_HEADER + 20;
+export const PORT_PITCH = 24;
 
 export const isGroup = (n) => n?.type === 'group';
 
@@ -95,10 +98,12 @@ export function fitGroup(group, children, sizes) {
   if (!children.length) return null;
   const boxes = children.map((n) => ({ ...n.position, ...(sizes.get(n.id) ?? { w: 0, h: 0 }) }));
   if (boxes.some((b) => !b.w || !b.h)) return null;
+  // Hauteur pour les entrées (à gauche) et les sorties (à droite) du groupe.
+  const ports = Math.max(group.data?.ports?.in?.length ?? 0, group.data?.ports?.out?.length ?? 0);
   const dx = Math.min(...boxes.map((b) => b.x)) - PADDING;
   const dy = Math.min(...boxes.map((b) => b.y)) - PADDING - GROUP_HEADER;
   const width = Math.max(MIN_WIDTH, Math.max(...boxes.map((b) => b.x + b.w)) + PADDING - dx);
-  const height = Math.max(...boxes.map((b) => b.y + b.h)) + PADDING - dy;
+  const height = Math.max(Math.max(...boxes.map((b) => b.y + b.h)) + PADDING - dy, PORT_TOP + ports * PORT_PITCH);
   const current = sizes.get(group.id) ?? { w: 0, h: 0 };
   const close = (a, b) => Math.abs(a - b) < 1;
   if (close(dx, 0) && close(dy, 0) && close(width, current.w) && close(height, current.h)) return null;

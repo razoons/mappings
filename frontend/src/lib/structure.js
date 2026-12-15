@@ -1,3 +1,4 @@
+import { resolveRelays } from './groupPorts';
 import { allFields, isContainer } from './fields';
 import { TRANSFORMS } from './transforms';
 
@@ -94,7 +95,8 @@ function mirrorOf(fieldId, struct, previous) {
  * modifier : Map id → `{ fields, mirror }` (`mirror` : la cible entière est reprise). Une cible ou un champ qui
  * n'est plus relié à un objet entier garde ses champs, redevenus modifiables.
  */
-export function syncMirrors(nodes, edges) {
+export function syncMirrors(allNodes, allEdges) {
+  const { nodes, edges } = resolveRelays(allNodes, allEdges);
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const incoming = new Map(edges.map((e) => [`${e.target}:${e.targetHandle}`, e]));
   const changes = new Map();

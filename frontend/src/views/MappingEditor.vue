@@ -85,6 +85,7 @@
         :edges-updatable="!schemaLocked"
         :delete-key-code="null"
         :min-zoom="0.2"
+        elevate-edges-on-select
         @pane-context-menu="onPaneContextMenu"
         @node-drag-start="dragging = true"
         @node-drag="onNodeDrag"
@@ -232,6 +233,7 @@ import SourceNode from '../components/nodes/SourceNode.vue';
 import TargetNode from '../components/nodes/TargetNode.vue';
 import TransformNode from '../components/nodes/TransformNode.vue';
 import GroupNode from '../components/nodes/GroupNode.vue';
+import AliasNode from '../components/nodes/AliasNode.vue';
 import LibraryNode from '../components/nodes/LibraryNode.vue';
 import TypedEdge from '../components/nodes/TypedEdge.vue';
 import { DATA_FILES_KEY, EDGE_INSERT_KEY, FIELD_ORIGIN_KEY, hoveredList, LIBRARIES_KEY, LIST_LINK_KEY, MODEL_LINK_KEY, OPEN_LIST_KEY, RESULTS_KEY, SCHEMA_LOCK_KEY, COMPOSITE_KEY } from '../components/nodes/shared';
@@ -263,8 +265,10 @@ import { installDemo } from '../services/demo';
 import { count, t } from '../lib/i18n';
 import { allFields, fieldFromSocket, findChain, migrateFields, parseDocument, newField, setTreeCollapsed } from '../lib/fields';
 import { autoLayout } from '../lib/layout';
-import { fitGroup, groupAround, groupAt, groupsFirst, isGroup, newGroup, removeKeepingChildren, reparent } from '../lib/groups';
+import { fitGroup, GROUP_HEADER, groupAround, groupAt, groupsFirst, isGroup, newGroup, removeKeepingChildren, reparent } from '../lib/groups';
+import { bypassPorts, cycleEdges, groupPort, portHandle, portsOf } from '../lib/groupPorts';
 import { createsCycle, evaluateGraph, getSocket, originsOf } from '../lib/graph';
+import { parseAliasHandle, resolveAliases } from '../lib/aliases';
 import { librariesOf, LIBRARY_OUTPUT, LIBRARY_TABLE } from '../lib/libraries';
 import { validateTargets } from '../lib/rules';
 import { isRootCopy, SOURCE_DOC, syncMirrors, TARGET_REPEAT } from '../lib/structure';
@@ -315,6 +319,7 @@ const nodeTypes = {
   transform: markRaw(TransformNode),
   library: markRaw(LibraryNode),
   group: markRaw(GroupNode),
+  alias: markRaw(AliasNode),
 };
 const edgeTypes = { typed: markRaw(TypedEdge) };
 
@@ -333,6 +338,7 @@ const {
   updateNodeInternals,
   findNode,
   project,
+  viewport,
   vueFlowRef,
   fitView,
   onConnect,
@@ -368,6 +374,8 @@ watch(schemaLocked, (locked) => {
 const dropGroup = ref(null);
 /** Copies en cours de placement (voir « Dupliquer ») : `{ ids, tops: [{ id, dx, dy }] }`. */
 const placing = ref(null);
+/** Bord de groupe sous un lien en cours de tracé, où une entrée ou une sortie serait créée : `{ id, dir }`. */
+const portDrop = ref(null);
 
 // Propriétés d'affichage dérivées des données :
 // - nœud verrouillé : ni déplaçable, ni supprimable (`undefined` laisse jouer le réglage global du schéma) ;
@@ -375,6 +383,7 @@ const placing = ref(null);
 watch(
   () => [
     dropGroup.value,
+    portDrop.value && `${portDrop.value.id}:${portDrop.value.dir}`,
     placing.value?.ids.join(','),
     nodes.value.map((n) => `${n.id}:${!!n.data.locked}:${!!n.data.collapsed}:${n.parentNode ?? ''}`).join('|'),
     edges.value.map((e) => e.id).join('|'),
@@ -383,11 +392,21 @@ watch(
     const folded = new Set(nodes.value.filter((n) => isGroup(n) && n.data.collapsed).map((n) => n.id));
     for (const n of nodes.value) {
       const masked = folded.has(n.parentNode);
+      // Un groupe passe au-dessus des nœuds libres (niveau 1, ses nœuds au niveau 2) ; un lien prend le niveau le
+      // plus haut de ses deux nœuds (elevate-edges-on-select) : ceux d'un groupe restent visibles par-dessus son fond.
+      n.zIndex = isGroup(n) ? 1 : undefined;
       n.draggable = n.data.locked || masked ? false : undefined;
       n.selectable = masked ? false : undefined;
       if (masked) n.selected = false;
       const moving = !!placing.value?.ids.includes(n.id);
-      n.class = isGroup(n) ? { folded: !!n.data.collapsed, 'drop-target': dropGroup.value === n.id, placing: moving } : { masked, placing: moving };
+      n.class = isGroup(n)
+        ? {
+            folded: !!n.data.collapsed,
+            'drop-target': dropGroup.value === n.id,
+            [`port-drop-${portDrop.value?.dir}`]: portDrop.value?.id === n.id,
+            placing: moving,
+          }
+        : { masked, placing: moving };
     }
     const maskedNode = (id) => folded.has(findNode(id)?.parentNode);
     for (const e of edges.value) e.updatable = maskedNode(e.source) || maskedNode(e.target) ? false : undefined;
@@ -1495,7 +1514,42 @@ function isValidConnection(c) {
   const to = getSocket(findNode(c.target), c.targetHandle, 'target');
   // Tous les types se relient : un écart de type est signalé par les contrôles.
   if (!from || !to) return false;
-  return !createsCycle(edges.value, c.source, c.target, updating?.id);
+  if (!portSidesOk(c)) return false;
+  // Un renvoi compte comme son original : pas de boucle en passant par lui. Chaque entrée ou sortie de groupe compte
+  // comme un nœud à part.
+  const real = resolveAliases(nodes.value, [...edges.value, { ...c, id: '__probe' }]);
+  const all = cycleEdges(real.nodes, real.edges);
+  const probe = all.find((e) => e.id === '__probe');
+  if (!probe) return false;
+  return !createsCycle(all.filter((e) => e.id !== '__probe'), probe.source, probe.target, updating?.id);
+}
+
+/**
+ * Entrée de groupe : alimentée de l'extérieur, elle alimente des nœuds du groupe. Sortie : l'inverse.
+ * (Le socket extérieur est sur le cadre ; l'intérieur, tourné vers les nœuds du groupe.)
+ */
+function portSidesOk(c) {
+  const ok = (groupId, handle, otherId) => {
+    const p = groupPort(findNode(groupId), handle);
+    if (!p) return true;
+    return (findNode(otherId)?.parentNode === groupId) === p.inner;
+  };
+  return ok(c.source, c.sourceHandle, c.target) && ok(c.target, c.targetHandle, c.source);
+}
+
+/**
+ * Crée un renvoi vers le bloc ou le groupe `refId` : il suit la souris, un clic le dépose (Échap ou clic droit
+ * annule), comme une copie (voir « Dupliquer »).
+ */
+function createAlias(refId) {
+  if (schemaLocked.value || placing.value) return;
+  const at = toFlow(mouse.value);
+  const alias = { id: uid('alias'), type: 'alias', position: { x: at.x, y: at.y }, data: { refId } };
+  for (const n of nodes.value) n.selected = false;
+  addNodes([alias]);
+  placing.value = { ids: [alias.id], tops: [{ id: alias.id, dx: 0, dy: 0, group: false }] };
+  window.addEventListener('pointermove', onPlacingMove);
+  window.addEventListener('pointerdown', onPlacingDown, true);
 }
 
 const edgesInto = (target, targetHandle) => edges.value.filter((e) => e.target === target && e.targetHandle === targetHandle);
@@ -1509,7 +1563,86 @@ function connect(c) {
 onConnectStart(({ nodeId, handleId, handleType }) => {
   pending = { nodeId, handleId, side: handleType };
   connected = false;
+  window.addEventListener('pointermove', showPortDrop);
 });
+
+// ── Entrées et sorties de groupe ────────────────────────────
+
+/**
+ * Bord d'un groupe déplié sous le point `client` (écran) : `{ group, dir }`, `dir` valant `in` (bord gauche) ou
+ * `out` (bord droit), à condition que le lien en cours `p` puisse y créer une entrée ou une sortie :
+ * - entrée : un socket d'entrée d'un nœud du groupe, ou un socket de sortie d'un nœud extérieur ;
+ * - sortie : un socket de sortie d'un nœud du groupe, ou un socket d'entrée d'un nœud extérieur.
+ */
+function portDropAt(p, client) {
+  const at = toFlow(client);
+  const tol = 14 / (viewport.value.zoom || 1);
+  const start = findNode(p.nodeId);
+  if (!start || isGroup(start) || schemaLocked.value) return null;
+  for (const g of [...nodes.value].reverse()) {
+    if (!isGroup(g) || g.data.collapsed || g.data.locked) continue;
+    const { x, y } = g.computedPosition;
+    const { width: w, height: h } = g.dimensions;
+    if (at.y < y + GROUP_HEADER || at.y > y + h) continue;
+    const dir = Math.abs(at.x - x) <= tol ? 'in' : Math.abs(at.x - (x + w)) <= tol ? 'out' : null;
+    if (!dir) continue;
+    const inside = start.parentNode === g.id;
+    const wanted = dir === 'in' ? (inside ? 'target' : 'source') : inside ? 'source' : 'target';
+    return p.side === wanted ? { group: g, dir, inside } : null;
+  }
+  return null;
+}
+
+/** Pendant le tracé d'un lien : le bord du groupe où une entrée ou une sortie serait créée est mis en évidence. */
+function showPortDrop(e) {
+  const hit = pending && portDropAt(pending, { x: e.clientX, y: e.clientY });
+  if ((hit?.group.id ?? null) !== (portDrop.value?.id ?? null) || hit?.dir !== portDrop.value?.dir) portDrop.value = hit ? { id: hit.group.id, dir: hit.dir } : null;
+}
+function clearPortDrop() {
+  window.removeEventListener('pointermove', showPortDrop);
+  portDrop.value = null;
+}
+
+/**
+ * Lien lâché sur le bord d'un groupe : crée l'entrée ou la sortie, nommée d'après le socket de départ, et la relie.
+ * Depuis un nœud du groupe, ses liens avec l'extérieur passent désormais par elle.
+ */
+function createPort(p, { group, dir, inside }) {
+  const start = findNode(p.nodeId);
+  const viaAlias = start.type === 'alias' ? parseAliasHandle(p.handleId) : null;
+  const label = (viaAlias ? getSocket(findNode(viaAlias.nodeId), viaAlias.handle, 'source') : getSocket(start, p.handleId, p.side))?.name ?? '';
+  const port = { id: uid('p'), label };
+  const all = portsOf(group);
+  updateNodeData(group.id, { ports: { ...all, [dir]: [...all[dir], port] } });
+  const g = group.id;
+  const link = (source, sourceHandle, target, targetHandle) => ({ source, sourceHandle, target, targetHandle });
+  const outside = (id) => findNode(id)?.parentNode !== g && id !== g;
+  const links = [];
+  const drop = [];
+  if (dir === 'in' && inside) {
+    // Entrée d'un nœud du groupe : ce qui l'alimentait de l'extérieur passe par la nouvelle entrée.
+    const before = edgesInto(p.nodeId, p.handleId)[0];
+    if (before && outside(before.source)) links.push(link(before.source, before.sourceHandle, g, portHandle.inOuter(port.id)));
+    links.push(link(g, portHandle.inInner(port.id), p.nodeId, p.handleId));
+  } else if (dir === 'in') {
+    links.push(link(p.nodeId, p.handleId, g, portHandle.inOuter(port.id)));
+  } else if (inside) {
+    // Sortie d'un nœud du groupe : ses liens vers l'extérieur partent désormais de la nouvelle sortie.
+    links.push(link(p.nodeId, p.handleId, g, portHandle.outInner(port.id)));
+    for (const e of edges.value) {
+      if (e.source !== p.nodeId || e.sourceHandle !== p.handleId || !outside(e.target)) continue;
+      drop.push(e.id);
+      links.push(link(g, portHandle.outOuter(port.id), e.target, e.targetHandle));
+    }
+  } else {
+    links.push(link(g, portHandle.outOuter(port.id), p.nodeId, p.handleId));
+  }
+  removeEdges(drop);
+  nextTick(() => {
+    updateNodeInternals([g]);
+    for (const l of links) connect(l);
+  });
+}
 
 onConnect((c) => {
   connected = true;
@@ -1536,13 +1669,16 @@ function freeName(name, siblings) {
 function connectToNewField(p, el) {
   const target = findNode(el.closest('.vue-flow__node')?.dataset.id);
   if (p.side !== 'source' || target?.type !== 'target' || target.id === p.nodeId) return false;
-  const from = findNode(p.nodeId);
-  const socket = getSocket(from, p.handleId, 'source');
+  // Depuis un renvoi : le champ est décrit d'après la sortie d'origine (le lien, lui, part du renvoi).
+  const viaAlias = findNode(p.nodeId)?.type === 'alias' ? parseAliasHandle(p.handleId) : null;
+  const from = viaAlias ? findNode(viaAlias.nodeId) : findNode(p.nodeId);
+  const handle = viaAlias ? viaAlias.handle : p.handleId;
+  const socket = getSocket(from, handle, 'source');
   if (!socket) return false;
-  const chain = from.type === 'source' && p.handleId !== SOURCE_DOC ? findChain(from.data.fields, p.handleId) : null;
+  const chain = from.type === 'source' && handle !== SOURCE_DOC ? findChain(from.data.fields, handle) : null;
   const base = chain
     ? copyField(chain.at(-1))
-    : p.handleId === SOURCE_DOC
+    : handle === SOURCE_DOC
       ? { id: uid('f'), name: socket.name, type: 'object', children: [] }
       : fieldFromSocket(socket.name, socket.type);
   const field = { ...base, name: freeName(base.name.replace(/\s+/g, '_'), target.data.fields) };
@@ -1557,7 +1693,11 @@ function connectToNewField(p, el) {
 onConnectEnd((event) => {
   const p = pending;
   pending = null;
+  clearPortDrop();
   if (connected || updating || !p || !event) return;
+  const point = 'changedTouches' in event ? event.changedTouches[0] : event;
+  const border = portDropAt(p, { x: point.clientX, y: point.clientY });
+  if (border) return createPort(p, border);
   const addButton = !schemaLocked.value && event.target.closest?.('.add-field:not(.unused-note)');
   if (addButton && connectToNewField(p, addButton)) return;
   if (event.target.closest?.('.vue-flow__node, .vue-flow__panel, .vue-flow__controls')) return;
@@ -1740,9 +1880,54 @@ const groupSelection = (ids) => rebuild((ns) => groupAround(ns, measuredSizes(),
 function deleteNodes(ids) {
   const gone = nodes.value.filter((n) => ids.includes(n.id) && !n.data.locked).map((n) => n.id);
   if (!gone.length) return;
+  bypassGroupPorts(gone);
   removeEdges(edges.value.filter((e) => gone.includes(e.source) || gone.includes(e.target)));
   rebuild((ns) => removeKeepingChildren(ns, gone));
 }
+
+// Une entrée ou une sortie de groupe qui perd son dernier lien (de part et d'autre du cadre) disparaît. Seule la
+// perte compte : un schéma qu'on ouvre garde ses entrées et sorties, même pendant que ses liens se chargent.
+const portLinks = () => {
+  const used = new Set();
+  for (const e of edges.value) {
+    const from = groupPort(findNode(e.source), e.sourceHandle);
+    const to = groupPort(findNode(e.target), e.targetHandle);
+    if (from) used.add(`${e.source}#${from.id}`);
+    if (to) used.add(`${e.target}#${to.id}`);
+  }
+  return used;
+};
+let linkedPorts = new Set();
+watch(
+  // Extrémités comprises : un lien déplacé d'un socket à l'autre garde son id.
+  () => edges.value.map((e) => `${e.source}:${e.sourceHandle}>${e.target}:${e.targetHandle}`).join('|'),
+  () => {
+    const now = portLinks();
+    const lost = [...linkedPorts].filter((k) => !now.has(k));
+    linkedPorts = now;
+    for (const k of lost) {
+      const [groupId, portId] = k.split('#');
+      const g = findNode(groupId);
+      if (!g) continue;
+      const all = portsOf(g);
+      updateNodeData(groupId, { ports: { in: all.in.filter((p) => p.id !== portId), out: all.out.filter((p) => p.id !== portId) } });
+    }
+  },
+);
+
+/** Avant de défaire des groupes : ce qui passait par leurs entrées et sorties est relié directement. */
+function bypassGroupPorts(ids) {
+  const groups = ids.filter((id) => isGroup(findNode(id)));
+  if (!groups.length) return;
+  const { remove, add } = bypassPorts(nodes.value, edges.value, groups);
+  removeEdges(remove.map((e) => e.id));
+  addEdges(add.map((e) => ({ ...e, id: uid('e'), type: 'typed' })));
+}
+
+const ungroup = (groups) => {
+  bypassGroupPorts(groups);
+  rebuild((ns) => removeKeepingChildren(ns, groups));
+};
 
 // Glisser-déposer dans un groupe : c'est le pointeur qui désigne le groupe visé.
 function pointerGroup(event, dragged) {
@@ -1871,7 +2056,7 @@ watch(
   () =>
     dragging.value ||
     nodes.value
-      .map((n) => `${n.id}:${n.parentNode ?? ''}:${!!n.data.collapsed}:${Math.round(n.position.x)},${Math.round(n.position.y)}:${n.dimensions.width}x${n.dimensions.height}`)
+      .map((n) => `${n.id}:${n.parentNode ?? ''}:${!!n.data.collapsed}:${n.data.ports?.in?.length ?? ''}/${n.data.ports?.out?.length ?? ''}:${Math.round(n.position.x)},${Math.round(n.position.y)}:${n.dimensions.width}x${n.dimensions.height}`)
       .join('|'),
   () => {
     if (dragging.value) return;
@@ -2054,6 +2239,8 @@ const nodeMenuEntries = computed(() => {
   const groupable = targets.filter((n) => !isGroup(n)).map((n) => n.id);
   const grouped = targets.filter((n) => n.parentNode).map((n) => n.id);
   const groups = targets.filter(isGroup).map((n) => n.id);
+  // Renvoi : d'un seul bloc de calcul ou d'un groupe (pas d'une source, d'une cible ni d'un autre renvoi).
+  const aliasable = targets.length === 1 && (targets[0].type === 'transform' || isGroup(targets[0])) ? targets[0] : null;
   return [
     { label: allCollapsed ? t('Déplier', 'Expand') : t('Replier', 'Collapse'), action: () => patchNodes(targets, () => ({ collapsed: !allCollapsed })) },
     ...(trees.length
@@ -2074,9 +2261,10 @@ const nodeMenuEntries = computed(() => {
       : []),
     ...(grouped.length ? [{ label: t('Sortir du groupe', 'Remove from the group'), disabled: ro, action: () => rebuild((ns) => reparent(ns, grouped, null)) }] : []),
     ...(groups.length
-      ? [{ label: t('Dégrouper (garder les nœuds)', 'Ungroup (keep the nodes)'), disabled: ro, action: () => rebuild((ns) => removeKeepingChildren(ns, groups)) }]
+      ? [{ label: t('Dégrouper (garder les nœuds)', 'Ungroup (keep the nodes)'), disabled: ro, action: () => ungroup(groups) }]
       : []),
     { label: t('Dupliquer', 'Duplicate'), hint: 'Ctrl D', disabled: ro, action: () => duplicate(ids) },
+    ...(aliasable ? [{ label: t('Créer un renvoi', 'Create an alias'), disabled: ro, action: () => createAlias(aliasable.id) }] : []),
     { label: allLocked ? t('Déverrouiller', 'Unlock') : t('Verrouiller', 'Lock'), disabled: ro, action: () => patchNodes(targets, () => ({ locked: !allLocked })) },
     {
       label:

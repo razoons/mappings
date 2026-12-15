@@ -24,6 +24,7 @@ import { computed, inject, onBeforeUnmount, ref } from 'vue';
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, useVueFlow } from '@vue-flow/core';
 import { getSocket, outputType } from '../../lib/graph';
 import { GROUP_HEADER } from '../../lib/groups';
+import { groupPort } from '../../lib/groupPorts';
 import { EDGE_INSERT_KEY, RESULTS_KEY, SCHEMA_LOCK_KEY } from './shared';
 import { t } from '../../lib/i18n';
 import { baseOf, isList, SOCKET_COLORS, typeMismatch } from '../../lib/types';
@@ -91,12 +92,20 @@ const foldedGroupOf = (node) => {
 
 /** Centre des zones de saisie des extrémités chez Vue Flow : décalées de leur rayon (10 px) vers l'intérieur du lien. */
 const ANCHOR_SHIFT = 10;
-const folded = computed(() => !!(foldedGroupOf(props.sourceNode) || foldedGroupOf(props.targetNode)));
+/** Lien du côté intérieur d'une entrée ou d'une sortie d'un groupe replié : masqué, comme les nœuds du groupe. */
+const innerOfFolded = (node, handle) => !!node.data?.collapsed && !!groupPort(node, handle)?.inner;
+const folded = computed(
+  () =>
+    !!(foldedGroupOf(props.sourceNode) || foldedGroupOf(props.targetNode)) ||
+    innerOfFolded(props.sourceNode, props.sourceHandleId) ||
+    innerOfFolded(props.targetNode, props.targetHandleId),
+);
 
 const path = computed(() => {
   const from = foldedGroupOf(props.sourceNode);
   const to = foldedGroupOf(props.targetNode);
   if (from && from === to) return null;
+  if (innerOfFolded(props.sourceNode, props.sourceHandleId) || innerOfFolded(props.targetNode, props.targetHandleId)) return null;
   const header = (g) => g.computedPosition.y + GROUP_HEADER / 2;
   return getBezierPath({
     sourceX: from ? from.computedPosition.x + from.dimensions.width : props.sourceX,
